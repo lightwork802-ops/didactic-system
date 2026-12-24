@@ -34,6 +34,40 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final List<App> apps = new ArrayList<>();
     private boolean drawerOpen = false;
+    private boolean closing = false;
+    private LinearLayout page;
+    private static final String[] SPEEDS = {"Off", "Fast", "Normal", "Relaxed"};
+    private static final int[] DURATIONS = {0, 160, 260, 420};
+
+    private int duration() {
+        return DURATIONS[prefs.getInt("speed", 2)];
+    }
+
+    // Slides and fades the current screen into place.
+    private void enter(int fromDp) {
+        if (duration() == 0) return;
+        page.setAlpha(0f);
+        page.setTranslationY(dp(fromDp));
+        page.animate().alpha(1f).translationY(0).setDuration(duration())
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+    }
+
+    private void closeDrawer() {
+        if (closing) return;
+        if (duration() == 0) {
+            drawerOpen = false;
+            render();
+            return;
+        }
+        closing = true;
+        page.animate().alpha(0f).translationY(dp(80)).setDuration(duration() * 2 / 3)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                .withEndAction(() -> {
+                    drawerOpen = false;
+                    render();
+                    enter(-16);
+                }).start();
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -46,6 +80,7 @@ public class MainActivity extends Activity {
         super.onResume();
         loadApps();
         render();
+        enter(16);
     }
 
     @Override
@@ -57,10 +92,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (drawerOpen) {
-            drawerOpen = false;
-            render();
-        }
+        if (drawerOpen) closeDrawer();
     }
 
     private void loadApps() {
@@ -114,7 +146,10 @@ public class MainActivity extends Activity {
         int[] backgrounds = {0x55000000, 0xFFF6F5F2, 0xFF17181C, 0xFF000000};
         int theme = prefs.getInt("theme", 0);
         getWindow().getDecorView().setSystemUiVisibility(
-                theme == 1 ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | (theme == 1 ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+        if (android.os.Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
@@ -123,6 +158,8 @@ public class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(16), dp(24), dp(16), dp(16));
         root.addView(content, new LinearLayout.LayoutParams(-1, -1));
+        page = content;
+        closing = false;
         if (drawerOpen) buildDrawer(content);
         else buildHome(content);
         setContentView(root);
@@ -137,7 +174,8 @@ public class MainActivity extends Activity {
             String format = clock == 0 ? "h:mm" : "HH:mm";
             time.setFormat12Hour(format);
             time.setFormat24Hour(format);
-            time.setTextSize(64);
+            time.setTextSize(76);
+            time.setTypeface(android.graphics.Typeface.create("sans-serif-thin", android.graphics.Typeface.NORMAL));
             time.setTextColor(foreground());
             time.setGravity(gravity);
             root.addView(time, new LinearLayout.LayoutParams(-1, -2));
@@ -146,6 +184,7 @@ public class MainActivity extends Activity {
             date.setFormat24Hour("EEEE, MMMM d");
             date.setTextSize(16);
             date.setTextColor(accent());
+            date.setAlpha(0.7f);
             date.setGravity(gravity);
             root.addView(date, new LinearLayout.LayoutParams(-1, -2));
         }
@@ -158,7 +197,9 @@ public class MainActivity extends Activity {
         for (App app : apps) if (keys.contains(app.key)) pinned.add(app);
         if (!pinned.isEmpty()) root.addView(grid(pinned), new LinearLayout.LayoutParams(-1, -2));
 
-        TextView hint = text("Swipe up for apps  •  Hold to customize", 13, accent());
+        TextView hint = text("⌃", 24, accent());
+        hint.setAlpha(0.5f);
+        hint.setContentDescription("All apps");
         hint.setGravity(Gravity.CENTER);
         hint.setOnClickListener(v -> openDrawer());
         hint.setOnLongClickListener(v -> { showSettings(); return true; });
@@ -186,6 +227,7 @@ public class MainActivity extends Activity {
     private void openDrawer() {
         drawerOpen = true;
         render();
+        enter(120);
     }
 
     private void buildDrawer(LinearLayout root) {
@@ -194,8 +236,15 @@ public class MainActivity extends Activity {
         search.setSingleLine(true);
         search.setTextColor(foreground());
         search.setHintTextColor((foreground() & 0x00FFFFFF) | 0x88000000);
-        search.getBackground().setTint(accent());
-        root.addView(search, new LinearLayout.LayoutParams(-1, -2));
+        android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+        pill.setColor((foreground() & 0x00FFFFFF) | 0x16000000);
+        pill.setCornerRadius(dp(28));
+        search.setBackground(pill);
+        search.setTextSize(16);
+        search.setPadding(dp(20), dp(14), dp(20), dp(14));
+        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1, -2);
+        searchParams.bottomMargin = dp(20);
+        root.addView(search, searchParams);
 
         List<App> visible = new ArrayList<>();
         Set<String> hidden = saved("hidden");
@@ -216,7 +265,8 @@ public class MainActivity extends Activity {
             }
         });
 
-        TextView settings = text("Customize", 14, accent());
+        TextView settings = text("Customize", 13, accent());
+        settings.setAlpha(0.6f);
         settings.setGravity(Gravity.CENTER);
         settings.setOnClickListener(v -> showSettings());
         root.addView(settings, new LinearLayout.LayoutParams(-1, -2));
@@ -225,10 +275,13 @@ public class MainActivity extends Activity {
     private GridView grid(List<App> list) {
         GridView grid = new GridView(this);
         grid.setNumColumns(Integer.parseInt(COLUMNS[prefs.getInt("columns", 1)]));
-        grid.setVerticalSpacing(dp(12));
+        grid.setVerticalSpacing(dp(16));
+        grid.setVerticalScrollBarEnabled(false);
+        grid.setVerticalFadingEdgeEnabled(true);
+        grid.setFadingEdgeLength(dp(24));
         grid.setAdapter(adapter(list));
         grid.setOnItemClickListener((parent, view, position, id) ->
-                launch((App) parent.getItemAtPosition(position)));
+                launch((App) parent.getItemAtPosition(position), view));
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
             showAppMenu((App) parent.getItemAtPosition(position));
             return true;
@@ -258,17 +311,31 @@ public class MainActivity extends Activity {
                     cell.addView(label, new LinearLayout.LayoutParams(-1, -2));
                 }
                 cell.setContentDescription(list.get(i).label);
+                if (duration() > 0) {
+                    android.animation.StateListAnimator press = new android.animation.StateListAnimator();
+                    press.addState(new int[]{android.R.attr.state_pressed}, scale(cell, 0.88f));
+                    press.addState(new int[]{}, scale(cell, 1f));
+                    cell.setStateListAnimator(press);
+                }
                 return cell;
             }
         };
     }
 
-    private void launch(App app) {
+    private android.animation.Animator scale(View view, float to) {
+        return android.animation.ObjectAnimator.ofPropertyValuesHolder(view,
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, to),
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, to)).setDuration(100);
+    }
+
+    private void launch(App app, View source) {
         try {
             startActivity(new Intent(Intent.ACTION_MAIN)
                     .addCategory(Intent.CATEGORY_LAUNCHER)
                     .setComponent(ComponentName.unflattenFromString(app.key))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    duration() == 0 ? null : android.app.ActivityOptions.makeClipRevealAnimation(
+                            source, 0, 0, source.getWidth(), source.getHeight()).toBundle());
             drawerOpen = false;
         } catch (Exception e) {
             Toast.makeText(this, "Couldn't open " + app.label, Toast.LENGTH_SHORT).show();
@@ -291,7 +358,7 @@ public class MainActivity extends Activity {
 
     private void showSettings() {
         String[] items = {"Theme", "Accent color", "Grid columns", "Icon size", "Clock",
-                "Clock alignment", "Show or hide labels", "Set as default launcher"};
+                "Clock alignment", "Show or hide labels", "Animation speed", "Set as default launcher"};
         new AlertDialog.Builder(this).setTitle("Customize").setItems(items, (d, which) -> {
             switch (which) {
                 case 0: choose("theme", THEMES, 0); break;
@@ -304,6 +371,7 @@ public class MainActivity extends Activity {
                     prefs.edit().putBoolean("labels", !prefs.getBoolean("labels", true)).apply();
                     render();
                     break;
+                case 7: choose("speed", SPEEDS, 2); break;
                 default: startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
             }
         }).show();
